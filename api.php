@@ -5,7 +5,7 @@
  *   POST api.php?k=ID  {"action":..., "data":{...}}   -> {"ok":true,"state":{...}}
  *        header X-CSRF-Token wajib untuk POST
  *
- * Action: plant.save, plant.patch, plant.start, plant.delete,
+ * Action: plant.save, plant.patch, plant.start, plant.done, plant.undo, plant.delete,
  *         place.save, place.delete, note.save, note.delete
  */
 require __DIR__ . '/config.php';
@@ -65,7 +65,7 @@ function place_in(array $d, string $k): ?int
     return (int)$v;
 }
 /**
- * id pilihan global dari admin (kondisi / kategori / jenis_tanaman).
+ * id pilihan global dari admin (kondisi / kategori / jenis_tanaman / jenis_panen / status_tanaman).
  * Kosong: $nullable ? null : pilihan pertama.
  */
 function ref_in(array $d, string $k, string $table, string $label, bool $nullable = false): ?int
@@ -147,6 +147,9 @@ try {
                 'jumlah'          => int_in($d, 'jumlah', null),
                 'pindah_ke'       => place_in($d, 'pindahKe'),
                 'status_id'       => ($d['st'] ?? '') === '' ? status_id_tipe('aktif') : ref_in($d, 'st', 'status_tanaman', 'Status'),
+                'jenis_panen_id'  => ($d['jp'] ?? '') === '' ? jenis_panen_id(false) : ref_in($d, 'jp', 'jenis_panen', 'Jenis panen'),
+                // 1 = tetap aktif walau tanggal panen lewat (dipilih "Sedang ditanam" untuk tanaman yang tadinya selesai)
+                'tetap_aktif'     => empty($d['tetap']) ? 0 : 1,
                 'tgl_semai'       => date_in($d, 'semai'),
                 'lama_semai'      => int_in($d, 'ls', 10, 0),
                 'lama_panen'      => int_in($d, 'lp', 30, 1),
@@ -168,8 +171,23 @@ try {
         case 'plant.start': // rencana -> mulai tanam (status pertama bertipe aktif)
             $id = id_in($d);
             if (!$id || !exists('tanaman', $id)) throw new BadRequest('Tanaman tidak ditemukan');
-            $pdo->prepare("UPDATE tanaman SET status_id = ?, tgl_semai = COALESCE(tgl_semai, ?) WHERE id = ? AND kebun_id = ?")
+            $pdo->prepare("UPDATE tanaman SET status_id = ?, tetap_aktif = 0, tgl_semai = COALESCE(tgl_semai, ?) WHERE id = ? AND kebun_id = ?")
                 ->execute([status_id_tipe('aktif'), date_in($d, 'today') ?? date('Y-m-d'), $id, K()]);
+            break;
+
+        case 'plant.done': // tombol "Selesai": pindah ke status pertama bertipe selesai
+            $id = id_in($d);
+            if (!$id || !exists('tanaman', $id)) throw new BadRequest('Tanaman tidak ditemukan');
+            $pdo->prepare('UPDATE tanaman SET status_id = ?, tetap_aktif = 0 WHERE id = ? AND kebun_id = ?')
+                ->execute([status_id_tipe('selesai'), $id, K()]);
+            break;
+
+        case 'plant.undo': // tombol "Aktifkan lagi": kembali aktif & tidak otomatis selesai lagi
+            $id = id_in($d);
+            if (!$id || !exists('tanaman', $id)) throw new BadRequest('Tanaman tidak ditemukan');
+            $pdo->prepare("UPDATE tanaman t JOIN status_tanaman s ON s.id = t.status_id
+                SET t.status_id = IF(s.tipe = 'aktif', t.status_id, ?), t.tetap_aktif = 1 WHERE t.id = ? AND t.kebun_id = ?")
+                ->execute([status_id_tipe('aktif'), $id, K()]);
             break;
 
         case 'plant.delete':

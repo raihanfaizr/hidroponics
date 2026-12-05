@@ -2,7 +2,7 @@
 /*
  * Panel admin: /hidroponics/adminsakti/
  *   ?p=ringkasan | tanaman | catatan | akun
- *   - Tanaman: jenis, status, kondisi
+ *   - Tanaman: jenis, jenis panen, status, kondisi
  *   - Catatan: kategori
  * Hanya 1 akun admin (tabel admin, id = 1). Username & password bisa diganti di ?p=akun.
  */
@@ -13,9 +13,12 @@ const PILIHAN = [
     'jenis'    => ['grup' => 'tanaman', 'table' => 'jenis_tanaman', 'label' => 'Jenis tanaman', 'satuan' => 'Jenis', 'max' => 60,
                    'pakai' => ['tanaman', 'jenis_id', 'tanaman'], 'contoh' => 'Contoh: Microgreens',
                    'hint'  => 'Pilihan “Jenis” di form tanaman, juga dipakai untuk filter tabel pertumbuhan.'],
+    'panen'    => ['grup' => 'tanaman', 'table' => 'jenis_panen', 'label' => 'Jenis panen', 'satuan' => 'Jenis panen', 'max' => 50,
+                   'pakai' => ['tanaman', 'jenis_panen_id', 'tanaman'], 'contoh' => 'Contoh: Panen 3 kali',
+                   'hint'  => 'Pilihan “Jenis panen” di form tanaman. Sekali panen: tanaman otomatis masuk “Tanaman selesai” setelah tanggal panen lewat. Berulang: ditandai 🔁 dan tidak otomatis selesai.'],
     'status'   => ['grup' => 'tanaman', 'table' => 'status_tanaman', 'label' => 'Status tanaman', 'satuan' => 'Status', 'max' => 50,
                    'pakai' => ['tanaman', 'status_id', 'tanaman'], 'contoh' => 'Contoh: Pembibitan',
-                   'hint'  => 'Pilihan “Status” di form tanaman. Tipe menentukan tanaman tampil di Tabel pertumbuhan (aktif) atau di Rencana tanam (rencana).'],
+                   'hint'  => 'Pilihan “Status” di form tanaman. Tipe menentukan tanaman tampil di Tabel pertumbuhan (aktif), di kelompok Tanaman selesai (selesai), atau di Rencana tanam (rencana).'],
     'kondisi'  => ['grup' => 'tanaman', 'table' => 'kondisi', 'label' => 'Kondisi tanaman', 'satuan' => 'Kondisi', 'max' => 50,
                    'pakai' => ['tanaman', 'kondisi_id', 'tanaman'], 'contoh' => 'Contoh: Layu',
                    'hint'  => 'Pilihan di kolom “Kondisi & catatan” pada tabel pertumbuhan. Warna dipakai untuk label kondisinya.'],
@@ -29,7 +32,8 @@ const GRUP = [
     'tanaman' => ['🌱', 'Pengaturan tanaman', 'Pilihan yang muncul saat pengguna menambah atau mengubah tanaman.'],
     'catatan' => ['📝', 'Pengaturan catatan', 'Pilihan yang muncul saat pengguna menambah atau mengubah catatan.'],
 ];
-const TIPE_STATUS = ['aktif' => 'Aktif (Tabel pertumbuhan)', 'rencana' => 'Rencana (Rencana tanam)'];
+const TIPE_STATUS = ['aktif' => 'Aktif (Tabel pertumbuhan)', 'selesai' => 'Selesai (kelompok Tanaman selesai)', 'rencana' => 'Rencana (Rencana tanam)'];
+const BADGE_STATUS = ['aktif' => ['Aktif', 'background:var(--green)'], 'selesai' => ['Selesai', 'background:var(--red)'], 'rencana' => ['Rencana', 'background:var(--muted)']];
 
 $p = isset(HALAMAN[$_GET['p'] ?? '']) ? $_GET['p'] : 'ringkasan';
 $admin = current_admin();
@@ -75,7 +79,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $lama = $st->fetch();
                 if (!$lama) { flash('Data tidak ditemukan', true); redirect($back); }
             }
-            // status: setiap tipe (aktif & rencana) harus tetap punya minimal satu pilihan
+            // status: setiap tipe (aktif, selesai, rencana) harus tetap punya minimal satu pilihan
             $satuSatunya = function (string $tipe) use ($pdo): bool {
                 $st = $pdo->prepare('SELECT COUNT(*) FROM status_tanaman WHERE tipe = ?');
                 $st->execute([$tipe]);
@@ -94,6 +98,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $warna = strtolower((string)($_POST['warna'] ?? ''));
                     $row['warna'] = preg_match('/^#[0-9a-f]{6}$/', $warna) ? $warna : '#2a9086';
                     $row['perlu_perhatian'] = empty($_POST['perlu']) ? 0 : 1;
+                }
+                if ($o === 'panen') {
+                    $row['berulang'] = empty($_POST['berulang']) ? 0 : 1;
                 }
                 if ($o === 'status') {
                     $tipe = (string)($_POST['tipe'] ?? '');
@@ -119,6 +126,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $st->execute([$id]);
                 if ($n = (int)$st->fetchColumn()) {
                     flash("Tidak bisa dihapus: masih dipakai $n $un. Ubah namanya saja, atau ganti dulu pilihan di $un tersebut", true);
+                } elseif ($o === 'panen' && (int)$pdo->query('SELECT COUNT(*) FROM jenis_panen')->fetchColumn() <= 1) {
+                    flash("Tidak bisa dihapus: “{$lama['nama']}” satu-satunya jenis panen", true);
                 } elseif ($o === 'status' && $satuSatunya($lama['tipe'])) {
                     flash("Tidak bisa dihapus: “{$lama['nama']}” satu-satunya status bertipe {$lama['tipe']}", true);
                 } else {
@@ -223,7 +232,11 @@ function blok_pilihan(string $o): void
     $cfg = PILIHAN[$o];
     [$ut, $uc, $un] = $cfg['pakai'];
     $rows = db()->query("SELECT x.*, (SELECT COUNT(*) FROM $ut WHERE $ut.$uc = x.id) dipakai FROM {$cfg['table']} x ORDER BY x.id")->fetchAll();
-    $ekstra = $o === 'kondisi' ? 'Statistik' : ($o === 'status' ? 'Tipe' : '');
+    $ekstra = ['kondisi' => 'Statistik', 'status' => 'Tipe', 'panen' => 'Panen'][$o] ?? '';
+    if ($o === 'status') { // urut: aktif, selesai, rencana
+        $urut = array_flip(array_keys(TIPE_STATUS));
+        usort($rows, fn($a, $b) => [$urut[$a['tipe']], $a['id']] <=> [$urut[$b['tipe']], $b['id']]);
+    }
     ?>
   <section class="adm-sec" id="<?= $o ?>" data-o="<?= $o ?>" data-satuan="<?= e(mb_strtolower($cfg['satuan'])) ?>" data-un="<?= e($un) ?>" data-contoh="<?= e($cfg['contoh']) ?>" data-max="<?= $cfg['max'] ?>">
     <div class="bar"><h2><?= e($cfg['label']) ?> <span class="fase">(<?= count($rows) ?>)</span></h2><button class="btn sm" data-a="add">Tambah <?= e(mb_strtolower($cfg['satuan'])) ?></button></div>
@@ -232,10 +245,11 @@ function blok_pilihan(string $o): void
       <thead><tr><th><?= e($cfg['satuan']) ?></th><?= $ekstra ? '<th>' . $ekstra . '</th>' : '' ?><th>Dipakai</th><th></th></tr></thead>
       <tbody>
         <?php foreach ($rows as $r): ?>
-          <tr data-id="<?= (int)$r['id'] ?>" data-nama="<?= e($r['nama']) ?>" data-warna="<?= e($r['warna'] ?? '') ?>" data-perlu="<?= (int)($r['perlu_perhatian'] ?? 0) ?>" data-tipe="<?= e($r['tipe'] ?? '') ?>" data-dipakai="<?= (int)$r['dipakai'] ?>">
+          <tr data-id="<?= (int)$r['id'] ?>" data-nama="<?= e($r['nama']) ?>" data-warna="<?= e($r['warna'] ?? '') ?>" data-perlu="<?= (int)($r['perlu_perhatian'] ?? 0) ?>" data-tipe="<?= e($r['tipe'] ?? '') ?>" data-berulang="<?= (int)($r['berulang'] ?? 0) ?>" data-dipakai="<?= (int)$r['dipakai'] ?>">
             <td><?= $o === 'kondisi' ? '<span class="badge" style="background:' . e($r['warna']) . '">' . e($r['nama']) . '</span>' : '<span class="nm">' . e($r['nama']) . '</span>' ?></td>
             <?php if ($o === 'kondisi'): ?><td class="fase"><?= $r['perlu_perhatian'] ? 'Dihitung “perlu perhatian”' : '-' ?></td><?php endif; ?>
-            <?php if ($o === 'status'): ?><td><span class="badge <?= $r['tipe'] === 'rencana' ? 't-semai' : 't-pindah' ?>"><?= $r['tipe'] === 'rencana' ? 'Rencana' : 'Aktif' ?></span></td><?php endif; ?>
+            <?php if ($o === 'status'): [$bl, $bs] = BADGE_STATUS[$r['tipe']] ?? BADGE_STATUS['aktif']; ?><td><span class="badge" style="<?= $bs ?>"><?= $bl ?></span></td><?php endif; ?>
+            <?php if ($o === 'panen'): ?><td class="fase"><?= $r['berulang'] ? '🔁 Berulang' : 'Sekali, lalu otomatis selesai' ?></td><?php endif; ?>
             <td><?= (int)$r['dipakai'] ?> <?= e($un) ?></td>
             <td style="white-space:nowrap;text-align:right"><button class="btn ghost sm" data-a="edit">Ubah</button> <button class="btn ghost sm" data-a="del">Hapus</button></td>
           </tr>
@@ -270,10 +284,12 @@ page_head(HALAMAN[$p] . ' · Admin · ' . APP_NAME, null, '', '../');
   <?php endif; ?>
 
 <?php if ($p === 'ringkasan'):
-    $n = $pdo->query("SELECT
+    $n = $pdo->prepare("SELECT
         (SELECT COUNT(*) FROM users WHERE dihapus_at IS NULL) u, (SELECT COUNT(*) FROM kebun) k,
-        (SELECT COUNT(*) FROM tanaman t JOIN status_tanaman s ON s.id = t.status_id WHERE s.tipe = 'aktif') t,
-        (SELECT COUNT(*) FROM catatan) c")->fetch();
+        (SELECT COUNT(*) FROM tanaman t " . SQL_JOIN_TANAMAN . " WHERE s.tipe <> 'rencana' AND NOT " . sql_selesai() . ") t,
+        (SELECT COUNT(*) FROM catatan) c");
+    $n->execute(['hari_ini' => date('Y-m-d')]);
+    $n = $n->fetch();
     $users = $pdo->query("SELECT u.nama, u.email, u.created_at,
         (SELECT COUNT(*) FROM kebun k WHERE k.user_id = u.id) n_kebun
         FROM users u WHERE u.dihapus_at IS NULL ORDER BY u.id DESC LIMIT 5")->fetchAll();
@@ -281,7 +297,7 @@ page_head(HALAMAN[$p] . ' · Admin · ' . APP_NAME, null, '', '../');
   <div class="stats">
     <div class="stat"><b><?= (int)$n['u'] ?></b><span>Pengguna aktif</span></div>
     <div class="stat"><b><?= (int)$n['k'] ?></b><span>Kebun</span></div>
-    <div class="stat"><b><?= (int)$n['t'] ?></b><span>Tanaman aktif</span></div>
+    <div class="stat"><b><?= (int)$n['t'] ?></b><span>Tanaman sedang ditanam</span></div>
     <div class="stat"><b><?= (int)$n['c'] ?></b><span>Catatan</span></div>
   </div>
   <div class="cols" style="margin-top:0">
@@ -440,7 +456,8 @@ page_head(HALAMAN[$p] . ' · Admin · ' . APP_NAME, null, '', '../');
       <div class="w"><label>Nama<input name="nama" id="o-nama" required></label></div>
       <div class="w" data-only="status"><label>Tipe<select name="tipe" id="o-tipe">
         <?php foreach (TIPE_STATUS as $v => $l): ?><option value="<?= $v ?>"><?= e($l) ?></option><?php endforeach; ?>
-      </select><small>Aktif: tampil di Tabel pertumbuhan, kalender &amp; statistik. Rencana: tampil di daftar Rencana tanam.</small></label></div>
+      </select><small>Aktif: tampil di Tabel pertumbuhan, kalender &amp; statistik. Selesai: tampil di kelompok “Tanaman selesai” di bawah tabel (tombol “Selesai” memakai status selesai pertama). Rencana: tampil di daftar Rencana tanam.</small></label></div>
+      <div class="w" data-only="panen"><label class="chk"><input type="checkbox" name="berulang" value="1" id="o-berulang"> Panen berulang (ditandai 🔁, tidak otomatis selesai setelah tanggal panen)</label></div>
       <div data-only="kondisi"><label>Warna label<input type="color" name="warna" id="o-warna" value="#2a9086" style="height:38px;padding:3px"></label></div>
       <div data-only="kondisi"><label class="chk"><input type="checkbox" name="perlu" value="1" id="o-perlu"> Hitung sebagai “perlu perhatian atau sakit”</label></div>
     </div>
@@ -462,7 +479,7 @@ page_head(HALAMAN[$p] . ' · Admin · ' . APP_NAME, null, '', '../');
       $("#o-nama").value=r?r.dataset.nama:"";$("#o-nama").placeholder=sec.dataset.contoh;$("#o-nama").maxLength=+sec.dataset.max;
       document.querySelectorAll("#dO [data-only]").forEach(el=>{el.hidden=el.dataset.only!==o;el.querySelectorAll("input,select").forEach(i=>i.disabled=el.hidden)});
       $("#o-warna").value=r&&r.dataset.warna?r.dataset.warna:"#2a9086";$("#o-perlu").checked=!!(r&&r.dataset.perlu==="1");
-      $("#o-tipe").value=r&&r.dataset.tipe?r.dataset.tipe:"aktif";
+      $("#o-tipe").value=r&&r.dataset.tipe?r.dataset.tipe:"aktif";$("#o-berulang").checked=!!(r&&r.dataset.berulang==="1");
       $("#dO").showModal()}
     document.querySelectorAll(".adm-sec").forEach(sec=>sec.addEventListener("click",e=>{
       const a=e.target.dataset.a;if(!a)return;

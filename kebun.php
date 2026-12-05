@@ -54,6 +54,7 @@ topbar($u, 'kebun');
         <div class="meta">
           <span><?= (int)$k['n_aktif'] ?> tanaman</span>
           <span><?= (int)$k['n_rencana'] ?> rencana</span>
+          <?php if ($k['n_selesai']): ?><span><?= (int)$k['n_selesai'] ?> selesai</span><?php endif; ?>
           <span><?= (int)$k['n_tempat'] ?> tempat</span>
           <span><?= (int)$k['n_catatan'] ?> catatan</span>
         </div>

@@ -1,0 +1,5 @@
+# Pengaturan database hosting (berisi password) - jangan masuk git
+config.db.php
+
+# Hasil skrip deploy\buat-paket.ps1
+deploy/paket/

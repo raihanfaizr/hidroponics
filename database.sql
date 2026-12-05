@@ -4,7 +4,7 @@
 --
 -- Struktur:
 --   admin (1 akun)                          -> panel /adminsakti
---   jenis_tanaman, status_tanaman, kondisi  -> pilihan tanaman (global, dikelola admin)
+--   jenis_tanaman, jenis_panen, status_tanaman, kondisi -> pilihan tanaman (global, dikelola admin)
 --   kategori                                -> pilihan catatan (global, dikelola admin)
 --   users 1--n kebun 1--n (tempat, tanaman, catatan)
 -- Data contoh kebun dibuat dari aplikasi saat menambah kebun (centang "Isi dengan data contoh").
@@ -13,7 +13,7 @@ CREATE DATABASE IF NOT EXISTS km_hidroponics CHARACTER SET utf8mb4 COLLATE utf8m
 USE km_hidroponics;
 
 SET FOREIGN_KEY_CHECKS = 0;
-DROP TABLE IF EXISTS tanaman, catatan, tempat, kondisi, kategori, jenis_tanaman, status_tanaman, kebun, users, admin;
+DROP TABLE IF EXISTS tanaman, catatan, tempat, kondisi, kategori, jenis_tanaman, jenis_panen, status_tanaman, kebun, users, admin;
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- Akun admin (hanya 1 baris, id = 1). Login awal: admin / admin12345 -> segera ganti di panel admin.
@@ -83,10 +83,19 @@ CREATE TABLE jenis_tanaman (
 CREATE TABLE status_tanaman (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   nama        VARCHAR(50) NOT NULL,
-  tipe        ENUM('aktif','rencana') NOT NULL DEFAULT 'aktif' COMMENT 'aktif = tampil di Tabel pertumbuhan, rencana = tampil di Rencana tanam',
+  tipe        ENUM('aktif','selesai','rencana') NOT NULL DEFAULT 'aktif' COMMENT 'aktif = Tabel pertumbuhan, selesai = kelompok Tanaman selesai, rencana = Rencana tanam',
   created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_status_nama (nama)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE jenis_panen (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  nama        VARCHAR(50) NOT NULL,
+  berulang    TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = panen berulang (ikon 🔁, tidak otomatis selesai setelah tanggal panen)',
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_jenis_panen_nama (nama)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===== Isi kebun =====
@@ -102,7 +111,8 @@ CREATE TABLE tempat (
   CONSTRAINT fk_tempat_kebun FOREIGN KEY (kebun_id) REFERENCES kebun(id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Tanaman aktif & rencana tanam
+-- Tanaman aktif, selesai & rencana tanam
+-- Otomatis selesai: status bertipe aktif + jenis panen sekali + tanggal panen sudah lewat + tetap_aktif = 0
 CREATE TABLE tanaman (
   id               INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   kebun_id         INT UNSIGNED NOT NULL,
@@ -112,6 +122,8 @@ CREATE TABLE tanaman (
   jumlah           INT UNSIGNED NULL COMMENT 'jumlah lubang/pot',
   pindah_ke        INT UNSIGNED NULL COMMENT 'tempat tujuan pindah nanti',
   status_id        INT UNSIGNED NOT NULL,
+  jenis_panen_id   INT UNSIGNED NOT NULL,
+  tetap_aktif      TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = tidak otomatis selesai walau tanggal panen lewat (tombol "Aktifkan lagi")',
   tgl_semai        DATE NULL,
   lama_semai       INT UNSIGNED NOT NULL DEFAULT 10 COMMENT 'hari',
   lama_panen       INT UNSIGNED NOT NULL DEFAULT 30 COMMENT 'hari, dihitung dari pindah tanam',
@@ -127,6 +139,7 @@ CREATE TABLE tanaman (
   CONSTRAINT fk_tanaman_jenis     FOREIGN KEY (jenis_id)   REFERENCES jenis_tanaman(id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_tanaman_tempat    FOREIGN KEY (tempat_id)  REFERENCES tempat(id)        ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT fk_tanaman_pindah_ke FOREIGN KEY (pindah_ke)  REFERENCES tempat(id)        ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT fk_tanaman_panen     FOREIGN KEY (jenis_panen_id) REFERENCES jenis_panen(id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_tanaman_kondisi   FOREIGN KEY (kondisi_id) REFERENCES kondisi(id)       ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -161,4 +174,7 @@ INSERT INTO jenis_tanaman (nama) VALUES
   ('Sayuran daun'), ('Sayuran buah'), ('Herba'), ('Umbi');
 
 INSERT INTO status_tanaman (nama, tipe) VALUES
-  ('Sedang ditanam', 'aktif'), ('Rencana tanam', 'rencana');
+  ('Sedang ditanam', 'aktif'), ('Tanaman selesai', 'selesai'), ('Rencana tanam', 'rencana');
+
+INSERT INTO jenis_panen (nama, berulang) VALUES
+  ('Sekali panen', 0), ('Panen berulang', 1);

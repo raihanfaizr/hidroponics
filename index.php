@@ -44,7 +44,7 @@ topbar($u, '', $kebun);
 </section>
 
 <section id="v-tmp" hidden>
-  <div class="bar"><h2>Tempat tanam</h2><button class="btn" id="addT">Tambah tempat</button></div>
+  <div class="bar"><h2>Tempat tanam <small style="font-weight:400;color:var(--muted);font-size:13px">🔁 = panen berulang</small></h2><button class="btn" id="addT">Tambah tempat</button></div>
   <div class="places" id="places"></div>
   <div class="bar" style="margin-top:24px"><h2>Rencana tanam</h2><button class="btn" id="addR">Tambah rencana</button></div>
   <div class="tw"><table style="min-width:620px"><thead><tr><th>Tanaman</th><th>Jumlah</th><th>Tempat</th><th></th></tr></thead><tbody id="plan"></tbody></table></div>
@@ -75,9 +75,10 @@ topbar($u, '', $kebun);
     <div><label>Jenis<select id="p-jenis"></select></label></div>
     <div><label>Tempat tanam<select id="p-tempat"></select></label></div>
     
+    <div><label>Jenis panen<select id="p-jp"></select></label></div>
     <div><label>Jumlah (lubang/pot)<input id="p-jml" type="number" min="0"></label></div>
     <div><label>Status<select id="p-st"></select></label></div>
-    <div class="w"><label>Nanti pindah ke (opsional)<select id="p-pk"></select></label></div>
+    <div><label>Nanti pindah ke (opsional)<select id="p-pk"></select></label></div>
     <div><label>Tanggal mulai semai<input id="p-semai" type="date"></label></div>
     <div><label>Lama semai (hari)<input id="p-ls" type="number" min="0" required value="10"></label></div>
     <div><label>Lama sampai panen (hari)<input id="p-lp" type="number" min="1" required value="30"><small>Dihitung dari hari pindah tanam</small></label></div>

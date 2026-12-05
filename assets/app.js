@@ -1,4 +1,4 @@
-// Kebun G5 - logika tampilan sama dengan index.html, penyimpanan lewat api.php (MySQL)
+// Kebun G5 - logika tampilan sama dengan "Kebun G5.html" (acuan), penyimpanan lewat api.php (MySQL)
 // Kondisi & kategori diambil dari database (tabel kondisi & kategori)
 const API="api.php?k="+encodeURIComponent(window.KEBUN_ID||"");
 const $=s=>document.querySelector(s);
@@ -11,9 +11,10 @@ const diff=(a,b)=>Math.round((parse(b)-parse(a))/864e5);
 const today=()=>fmtD(new Date());
 const tgl=(s,o)=>parse(s).toLocaleDateString("id-ID",o||{day:"numeric",month:"short",year:"numeric"});
 
-// kondisi, kategori, jenis & status = pilihan global yang diatur admin (/adminsakti)
-// p.status = tipe status ("aktif"/"rencana"), p.st = id status pilihan admin
-let S={plants:[],places:[],notes:[],kondisi:[],kategori:[],jenis:[],status:[]};
+// kondisi, kategori, jenis, jenis panen & status = pilihan global yang diatur admin (/adminsakti)
+// p.status = tipe status ("aktif"/"selesai"/"rencana"), p.st = id status pilihan admin
+// p.jp = id jenis panen, p.tetap = true kalau tidak otomatis selesai walau tanggal panen lewat
+let S={plants:[],places:[],notes:[],kondisi:[],kategori:[],jenis:[],panen:[],status:[]};
 let lastJ="",pending=0;
 const KOND0={id:"",nama:"-",warna:"#587263",perlu:false};
 const kond=id=>S.kondisi.find(x=>x.id===id)||KOND0;
@@ -23,8 +24,16 @@ const stName=id=>(S.status.find(x=>x.id===id)||{}).nama||"";
 // nama status hanya perlu ditampilkan kalau ada lebih dari satu status bertipe sama
 const stLabel=p=>S.status.filter(x=>x.tipe===p.status).length>1?stName(p.st):"";
 const stFirst=tipe=>(S.status.find(x=>x.tipe===tipe)||S.status[0]||{}).id||"";
+const stTipe=id=>(S.status.find(x=>x.id===id)||{}).tipe||"aktif";
+const jpOf=p=>S.panen.find(x=>x.id===p.jp)||{};
+const berulang=p=>!!jpOf(p).berulang;
+const jpFirst=()=>(S.panen.find(x=>!x.berulang)||S.panen[0]||{}).id||"";
+const ulang=p=>berulang(p)?` <span title="${esc(jpOf(p).nama)}">🔁</span>`:"";
 const kondOpts=val=>S.kondisi.map(k=>`<option value="${k.id}" ${k.id===val?"selected":""}>${esc(k.nama)}</option>`).join("");
 const aktif=p=>p.status!=="rencana";
+// selesai: status bertipe selesai, atau sekali panen yang tanggal panennya sudah lewat (kecuali ditandai tetap aktif)
+const selesai=p=>p.status==="selesai"||(p.status==="aktif"&&!p.tetap&&!berulang(p)&&!!dates(p).panen&&today()>dates(p).panen);
+const berjalan=p=>aktif(p)&&!selesai(p);
 const tIcon=id=>{const t=S.places.find(x=>x.id===id);return t?(t.ikon||"📍"):"❔"};
 const umur=p=>p.semai&&today()>=p.semai?diff(p.semai,today())+" hari":"";
 const tName=id=>(S.places.find(x=>x.id===id)||{}).nama||"-";
@@ -36,14 +45,15 @@ function setSync(t){$("#sync").textContent=t}
 const jam=()=>new Date().toLocaleTimeString("id-ID",{hour12:false,hour:"2-digit",minute:"2-digit"}).replace(/\./g,":");
 function applyState(st){
   const j=JSON.stringify(st);if(j===lastJ)return false;
-  S={plants:st.plants||[],places:st.places||[],notes:st.notes||[],kondisi:st.kondisi||[],kategori:st.kategori||[],jenis:st.jenis||[],status:st.status||[]};lastJ=j;renderAll();return true}
+  S={plants:st.plants||[],places:st.places||[],notes:st.notes||[],kondisi:st.kondisi||[],kategori:st.kategori||[],jenis:st.jenis||[],panen:st.panen||[],status:st.status||[]};lastJ=j;renderAll();return true}
 // notifikasi singkat di bawah layar
 let toastT=null;
 function toast(msg,err){const t=$("#toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");
   clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),err?4500:2500)}
 async function req(opt){
   opt.headers={...(opt.headers||{}),"X-CSRF-Token":window.CSRF||""};opt.credentials="same-origin";
-  const r=await fetch(API,opt);
+  let r;try{r=await fetch(API,opt)}catch(e){const x=new Error("Koneksi ke server terputus");x.retry=true;throw x}
+  if(r.status>=500||r.status===0){const x=new Error("Server sedang bermasalah (HTTP "+r.status+")");x.retry=true;throw x}
   if(r.status===401){location.href="login.php";throw new Error("Sesi login berakhir")}
   const j=await r.json().catch(()=>({ok:false,error:"Respon server tidak valid (HTTP "+r.status+")"}));
   if(!r.ok||!j.ok)throw new Error(j.error||"HTTP "+r.status);
@@ -51,11 +61,17 @@ async function req(opt){
 async function loadState(quiet){
   try{applyState(await req({cache:"no-store"}));setSync("Tersinkron dengan server · "+jam())}
   catch(e){if(!quiet)setSync("Gagal memuat data: "+e.message)}}
-// kirim perubahan ke server, lalu tampilkan data terbaru dari database
+// kirim perubahan ke server, lalu tampilkan data terbaru dari database.
+// Koneksi putus / server error: dicoba lagi tiap 8 detik (maks. 5 kali) tanpa membuang perubahan di layar.
+const RETRY_MS=8000,RETRY_MAX=5;
 async function run(action,data){
   const aksi=action.endsWith(".delete")?"dihapus":action.endsWith(".save")&&!data.id?"ditambahkan":"diubah";
   pending++;setSync("Menyimpan...");
-  try{applyState(await req({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,data})}));setSync("Tersimpan di server · "+jam());toast("Data berhasil "+aksi)}
+  try{
+    for(let n=0;;n++){
+      try{applyState(await req({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,data})}));setSync("Tersimpan di server · "+jam());toast("Data berhasil "+aksi);return}
+      catch(e){if(!e.retry||n>=RETRY_MAX)throw e;setSync("Belum tersimpan ke server, mencoba lagi... ("+(n+1)+"/"+RETRY_MAX+")");await new Promise(r=>setTimeout(r,RETRY_MS))}
+    }}
   catch(e){setSync("Gagal menyimpan: "+e.message);toast("Gagal: "+e.message,true);lastJ="";await loadState(true)}
   finally{pending--}}
 
@@ -70,26 +86,27 @@ function fase(p){const d=dates(p),t=today();
 const rel=(s)=>{const n=diff(today(),s);return n===0?"hari ini":n>0?n+" hari lagi":Math.abs(n)+" hari lalu"};
 
 function renderStats(){
-  const t=today(),P=S.plants.filter(aktif);
+  const t=today(),P=S.plants.filter(berjalan);
   const semai=P.filter(p=>dates(p).pindah&&t<dates(p).pindah).length;
   const siap=P.filter(p=>dates(p).panen&&t>=dates(p).panen).length;
   const perlu=P.filter(p=>kond(p.k).perlu).length;
-  $("#stats").innerHTML=[[P.length,"Total tanaman"],[semai,"Masih di semai"],[siap,"Siap panen"],[perlu,"Perlu perhatian atau sakit"],[S.plants.length-P.length,"Rencana tanam"]].map(a=>`<div class="stat"><b>${a[0]}</b><span>${a[1]}</span></div>`).join("");
+  $("#stats").innerHTML=[[P.length,"Total tanaman"],[semai,"Masih di semai"],[siap,"Siap panen"],[perlu,"Perlu perhatian atau sakit"],[S.plants.filter(p=>!aktif(p)).length,"Rencana tanam"],[S.plants.filter(selesai).length,"Tanaman selesai"]].map(a=>`<div class="stat"><b>${a[0]}</b><span>${a[1]}</span></div>`).join("");
 }
 
 function renderTable(){
   const tb=$("#tb");
-  const L=rows();fillFilters();if(!L.length){tb.innerHTML=`<tr><td colspan="7" class="empty">${S.plants.filter(aktif).length?"Tidak ada tanaman yang cocok dengan filter.":"Belum ada tanaman. Klik “Tambah tanaman” untuk mulai mencatat."}</td></tr>`;return}
-  tb.innerHTML=L.map(p=>{const d=dates(p),c=kond(p.k).warna;
-    return`<tr data-id="${p.id}">
+  const L=rows(),D=rows(true);fillFilters();if(!L.length&&!D.length){tb.innerHTML=`<tr><td colspan="7" class="empty">${S.plants.filter(aktif).length?"Tidak ada tanaman yang cocok dengan filter.":"Belum ada tanaman. Klik “Tambah tanaman” untuk mulai mencatat."}</td></tr>`;return}
+  const rowHtml=p=>{const d=dates(p),c=kond(p.k).warna,sl=selesai(p);
+    return`<tr data-id="${p.id}"${sl?' class="done"':""}>
     <td><span class="nm">${esc(p.nama)}</span><small class="fase">${[stLabel(p),umur(p),p.semai?tgl(p.semai,{day:"numeric",month:"long",year:"numeric"}):""].filter(Boolean).join(" · ")}</small></td>
     <td>${esc(jName(p.jenis))}</td>
     <td class="ic" title="${esc(tName(p.tempatId)+(p.jumlah?" · "+p.jumlah+" lubang":""))}">${tIcon(p.tempatId)}</td>
     <td>${d.pindah?tgl(d.pindah):"-"}</td>
-    <td>${d.panen?tgl(d.panen):"-"}<small>${d.panen?rel(d.panen):""}</small></td>
+    <td>${d.panen?tgl(d.panen):"-"}<small>${[berulang(p)?jpOf(p).nama:"",d.panen?rel(d.panen):""].filter(Boolean).map(esc).join(" · ")}</small></td>
     <td><select data-f="k" style="color:#fff;background:${c};border-color:${c}">${kondOpts(p.k)}</select>
       <input class="cn" data-f="kn" value="${esc(p.kn)}" placeholder="Catatan kondisi..."></td>
-    <td style="white-space:nowrap"><button class="btn ghost sm" data-a="edit">Ubah</button> <button class="btn ghost sm" data-a="del">Hapus</button></td></tr>`}).join("");
+    <td style="white-space:nowrap"><button class="btn ghost sm" data-a="${sl?"undo":"done"}">${sl?"Aktifkan lagi":"Selesai"}</button> <button class="btn ghost sm" data-a="edit">Ubah</button> <button class="btn ghost sm" data-a="del">Hapus</button></td></tr>`};
+  tb.innerHTML=L.map(rowHtml).join("")+(D.length?`<tr class="grp"><td colspan="7">Tanaman Selesai (${D.length})</td></tr>`+D.map(rowHtml).join(""):"");
 }
 
 function events(){
@@ -118,7 +135,7 @@ function renderCal(){
 
   // timeline
   const t0=today();
-  const TL=S.plants.filter(p=>aktif(p)&&dates(p).semai&&dates(p).panen);
+  const TL=S.plants.filter(p=>berjalan(p)&&dates(p).semai&&dates(p).panen);
   $("#tl").innerHTML=TL.length?TL.map(p=>{const d=dates(p),tot=Math.max(1,diff(d.semai,d.panen)),a=Math.max(0,diff(d.semai,d.pindah))/tot*100;
     const pos=Math.min(100,Math.max(0,diff(d.semai,t0)/tot*100));
     return`<div class="tl"><div class="top"><b>${esc(p.nama)}${p.tempatId?" ("+esc(tName(p.tempatId))+")":""}</b><span class="fase">${esc(fase(p))}</span></div>
@@ -155,19 +172,22 @@ $("#tb").addEventListener("change",e=>{const r=e.target.closest("tr"),f=e.target
 $("#tb").addEventListener("click",e=>{const a=e.target.dataset.a,r=e.target.closest("tr");if(!a)return;
   const p=S.plants.find(x=>x.id===r.dataset.id);
   if(a==="del"){ask("Hapus "+p.nama+"?").then(ok=>{if(ok)run("plant.delete",{id:p.id})})}
+  else if(a==="done")run("plant.done",{id:p.id});
+  else if(a==="undo")run("plant.undo",{id:p.id});
   else openP(p)});
 
 // plant dialog
 function openP(p,preS){$("#p-k").innerHTML=kondOpts();editP=p?p.id:null;$("#dpt").textContent=p?"Ubah tanaman":"Tambah tanaman";
   $("#p-jenis").innerHTML=`<option value="">Pilih jenis</option>`+S.jenis.map(j=>`<option value="${j.id}">${esc(j.nama)}</option>`).join("");
-  $("#p-nama").value=p?p.nama:"";$("#p-jenis").value=p?p.jenis:((S.jenis[0]||{}).id||"");fillSel("#p-tempat",false,p?p.tempatId:"");$("#p-jml").value=p?(p.jumlah||""):"";$("#p-st").innerHTML=S.status.map(s=>`<option value="${s.id}">${esc(s.nama)}</option>`).join("");$("#p-st").value=p?p.st:stFirst(preS||"aktif");fillSel("#p-pk",true,p?p.pindahKe:"");$("#p-pn").value=p?(p.panenM||""):"";
+  $("#p-nama").value=p?p.nama:"";$("#p-jenis").value=p?p.jenis:((S.jenis[0]||{}).id||"");fillSel("#p-tempat",false,p?p.tempatId:"");$("#p-jml").value=p?(p.jumlah||""):"";$("#p-st").innerHTML=S.status.map(s=>`<option value="${s.id}">${esc(s.nama)}</option>`).join("");$("#p-st").value=p?(p.status==="aktif"&&selesai(p)?stFirst("selesai"):p.st):stFirst(preS||"aktif");
+  $("#p-jp").innerHTML=S.panen.map(x=>`<option value="${x.id}">${esc(x.nama)}</option>`).join("");$("#p-jp").value=p?p.jp:jpFirst();fillSel("#p-pk",true,p?p.pindahKe:"");$("#p-pn").value=p?(p.panenM||""):"";
   $("#p-semai").value=p?p.semai:(preS==="rencana"?"":today());
   $("#p-ls").value=p?p.ls:10;$("#p-lp").value=p?p.lp:30;$("#p-pm").value=p?p.pm:"";$("#p-k").value=p?p.k:((S.kondisi[0]||{}).id||"");$("#p-kn").value=p?p.kn:"";
   $("#dp").showModal()}
 $("#addP").onclick=()=>openP();
 $("#fp").addEventListener("submit",e=>{
   if(e.submitter&&e.submitter.value!=="ok")return;
-  const o={nama:$("#p-nama").value.trim(),jenis:$("#p-jenis").value,tempatId:$("#p-tempat").value,jumlah:+$("#p-jml").value||"",st:$("#p-st").value,pindahKe:$("#p-pk").value,panenM:$("#p-pn").value,semai:$("#p-semai").value,ls:+$("#p-ls").value||0,lp:+$("#p-lp").value||1,pm:$("#p-pm").value,k:$("#p-k").value,kn:$("#p-kn").value.trim()};
+  const o={nama:$("#p-nama").value.trim(),jenis:$("#p-jenis").value,tempatId:$("#p-tempat").value,jumlah:+$("#p-jml").value||"",st:$("#p-st").value,jp:$("#p-jp").value,tetap:tetapVal(),pindahKe:$("#p-pk").value,panenM:$("#p-pn").value,semai:$("#p-semai").value,ls:+$("#p-ls").value||0,lp:+$("#p-lp").value||1,pm:$("#p-pm").value,k:$("#p-k").value,kn:$("#p-kn").value.trim()};
   run("plant.save",{id:editP,...o})});
 
 // notes
@@ -175,6 +195,8 @@ function openN(n){editN=n?n.id:null;$("#dnt").textContent=n?"Ubah catatan":"Tamb
   $("#n-k").innerHTML=S.kategori.map(k=>`<option value="${k.id}">${esc(k.nama)}</option>`).join("");
   $("#n-j").value=n?n.j:"";$("#n-k").value=n?n.k:(katF||(S.kategori[0]||{}).id||"");$("#n-i").value=n?n.i:"";$("#dn").showModal()}
 $("#addN").onclick=()=>openN();
+// "Sedang ditanam" dipilih untuk tanaman yang tadinya selesai = tetap aktif walau tanggal panen lewat
+function tetapVal(){const old=editP&&S.plants.find(x=>x.id===editP);return stTipe($("#p-st").value)==="aktif"&&!!old&&(selesai(old)||!!old.tetap)}
 $("#fn").addEventListener("submit",e=>{
   if(e.submitter&&e.submitter.value!=="ok")return;
   const o={j:$("#n-j").value.trim(),k:$("#n-k").value,i:$("#n-i").value.trim()};
@@ -197,12 +219,12 @@ function renderPlaces(){
   const el=$("#places");
   if(!S.places.length){el.innerHTML=`<div class="empty">Belum ada tempat tanam. Klik “Tambah tempat”.</div>`;return}
   el.innerHTML=S.places.map(t=>{
-    const A=S.plants.filter(p=>p.tempatId===t.id&&aktif(p)),R=S.plants.filter(p=>p.tempatId===t.id&&!aktif(p));
+    const A=S.plants.filter(p=>p.tempatId===t.id&&berjalan(p)),R=S.plants.filter(p=>p.tempatId===t.id&&!aktif(p));
     const lub=A.reduce((s,p)=>s+(+p.jumlah||0),0);
     return`<div class="place" data-id="${t.id}"><div class="ph"><div><h3>${tIcon(t.id)} ${esc(t.nama)}</h3><div class="k">${A.length} tanaman${lub?", "+lub+" lubang terisi":""}${R.length?", "+R.length+" rencana":""}${t.ket?"<br>"+esc(t.ket):""}</div></div><div style="white-space:nowrap"><button class="btn ghost sm" data-a="edit">Ubah</button> <button class="btn ghost sm" data-a="del">Hapus</button></div></div>`+
     (A.length?A.map(p=>{const d=dates(p),c=kond(p.k).warna;
-      return`<div class="pi"><span class="dot" style="background:${c}" title="${esc(kond(p.k).nama)}"></span><span><b>${esc(p.nama)}</b>${p.jumlah?" ("+p.jumlah+")":""}${p.pindahKe?`<small>Nanti pindah ke ${esc(tName(p.pindahKe))}</small>`:""}</span><span class="in">${d.panen?"Panen "+tgl(d.panen,{day:"numeric",month:"short"}):"Panen belum diatur"}</span></div>`}).join(""):`<div class="fase">Belum ada tanaman aktif.</div>`)+
-    (R.length?`<div class="rh">Rencana tanam</div>`+R.map(p=>`<div class="pi plan"><span class="dot"></span><span>${esc(p.nama)}${p.jumlah?" ("+p.jumlah+")":""}</span></div>`).join(""):"")+`</div>`}).join("");
+      return`<div class="pi"><span class="dot" style="background:${c}" title="${esc(kond(p.k).nama)}"></span><span><b>${esc(p.nama)}</b>${ulang(p)}${p.jumlah?" ("+p.jumlah+")":""}${p.pindahKe?`<small>Nanti pindah ke ${esc(tName(p.pindahKe))}</small>`:""}</span><span class="in">${d.panen?"Panen "+tgl(d.panen,{day:"numeric",month:"short"}):"Panen belum diatur"}</span></div>`}).join(""):`<div class="fase">Belum ada tanaman aktif.</div>`)+
+    (R.length?`<div class="rh">Rencana tanam</div>`+R.map(p=>`<div class="pi plan"><span class="dot"></span><span>${esc(p.nama)}${ulang(p)}${p.jumlah?" ("+p.jumlah+")":""}</span></div>`).join(""):"")+`</div>`}).join("");
 }
 function renderPlan(){
   const R=S.plants.filter(p=>!aktif(p));
@@ -239,8 +261,8 @@ function ask(msg,ok,no){return new Promise(res=>{const d=$("#dc");$("#dc-m").tex
 // filter & urutan tabel pertumbuhan
 const flt={nama:[],jenis:[],tempat:[],urut:""};
 const umurN=p=>p.semai&&today()>=p.semai?diff(p.semai,today()):null;
-function rows(){
-  let L=S.plants.filter(aktif).filter(p=>(!flt.nama.length||flt.nama.includes(p.nama))&&(!flt.jenis.length||flt.jenis.includes(p.jenis))&&(!flt.tempat.length||flt.tempat.includes(p.tempatId)));
+function rows(done){
+  let L=S.plants.filter(p=>done?selesai(p):berjalan(p)).filter(p=>(!flt.nama.length||flt.nama.includes(p.nama))&&(!flt.jenis.length||flt.jenis.includes(p.jenis))&&(!flt.tempat.length||flt.tempat.includes(p.tempatId)));
   const key={"umur-desc":p=>{const u=umurN(p);return u==null?null:-u},"umur-asc":umurN,pindah:p=>dates(p).pindah||null,panen:p=>dates(p).panen||null}[flt.urut];
   if(key)L=L.map((p,i)=>[p,key(p),i]).sort((a,b)=>(a[1]==null)-(b[1]==null)||(a[1]==null?0:a[1]<b[1]?-1:a[1]>b[1]?1:0)||a[2]-b[2]).map(a=>a[0]);
   return L}

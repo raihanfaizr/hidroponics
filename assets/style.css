@@ -61,6 +61,8 @@ td select{width:auto;font-weight:600}td input.cn{margin-top:5px;min-width:190px;
 .note{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--green);border-radius:10px;padding:12px 14px}
 .note h4{margin:0;font-size:16px}.note .k{font-size:12px;color:var(--muted);margin:2px 0 8px}.note p{margin:0 0 10px;white-space:pre-wrap}
 td.ic{font-size:22px;text-align:center;cursor:default}
+tr.done td{background:color-mix(in srgb,var(--red) 8%,var(--card));color:var(--red)}tr.done td small,tr.done .nm{color:var(--red)}
+tr.grp td{background:var(--red);color:var(--card);font-weight:700;padding:7px 10px}
 .filters{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}.filters.closed .fr{display:none}.fs{order:1}.fr{order:2;flex-basis:100%}
 .frow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.fl{font-size:13px;font-weight:600;min-width:112px}
 .filters label{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}.filters select{width:auto;min-width:200px}

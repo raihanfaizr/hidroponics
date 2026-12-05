@@ -1,10 +1,16 @@
 <?php
-// Pengaturan aplikasi & koneksi database (default XAMPP: user root tanpa password)
-const APP_NAME = 'KM Hidroponics';
-const DB_HOST  = 'localhost';
-const DB_NAME  = 'km_hidroponics';
-const DB_USER  = 'root';
-const DB_PASS  = '';
+// Pengaturan aplikasi & koneksi database
+//
+// Di hosting: buat file config.db.php (salin dari config.db.example.php) berisi data database
+// dari panel hosting. File itu dibaca lebih dulu, jadi nilai di bawah hanya dipakai kalau
+// config.db.php tidak ada (default XAMPP lokal: user root tanpa password).
+if (is_file(__DIR__ . '/config.db.php')) require __DIR__ . '/config.db.php';
+
+defined('APP_NAME') || define('APP_NAME', 'KM Hidroponics');
+defined('DB_HOST')  || define('DB_HOST', 'localhost');
+defined('DB_NAME')  || define('DB_NAME', 'km_hidroponics');
+defined('DB_USER')  || define('DB_USER', 'root');
+defined('DB_PASS')  || define('DB_PASS', '');
 
 date_default_timezone_set('Asia/Jakarta');
 

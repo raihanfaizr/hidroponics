@@ -1,0 +1,21 @@
+# Halaman utama = index.php (Kebun G5.html hanya desain acuan)
+DirectoryIndex index.php
+
+# Jangan tampilkan daftar isi folder
+Options -Indexes
+
+# Blokir file yang tidak boleh diunduh: database, dokumentasi, skrip, contoh config
+<FilesMatch "(\.(sql|md|ps1|zip)|^config\.db\.example\.php)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Paksa HTTPS: hapus tanda # di 3 baris berikut SETELAH sertifikat SSL aktif di panel hosting
+# RewriteEngine On
+# RewriteCond %{HTTPS} off
+# RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
